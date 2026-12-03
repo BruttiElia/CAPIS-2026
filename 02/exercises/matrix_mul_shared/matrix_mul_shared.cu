@@ -39,12 +39,55 @@ void print_matrix(const std::vector<int>& matrix) {
 
 //@@ Implement the naive matrix multiplication
 __global__ void matmul_gpu_naive(int *A, int* B, int *O, int n) {
-    // @@ ...
+    
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+
+    int sum = 0;
+
+    if (row < n && col < n){
+        for ( int k = 0 ; k < n ; k++ )
+            sum += A [(row) * n + k ] *  B [k * n +(col )] ;
+
+        O [row * n + col] = sum ;
+    }
 }
 
 //@@ Implement the tiled matrix multiplication using the shared memory
 __global__ void matmul_gpu_shmem(int *A, int* B, int *O, int n) {
-    // @@ ...
+    __shared__ int As[TILE_SIZE][TILE_SIZE];
+    __shared__ int Bs[TILE_SIZE][TILE_SIZE];
+
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+
+    int sum = 0;
+
+    for (int p = 0; p < (n + TILE_SIZE - 1) / TILE_SIZE; p++) {
+
+        int a_col = p * TILE_SIZE + threadIdx.x;   
+        int b_row = p * TILE_SIZE + threadIdx.y;   
+
+        if (row < n && a_col < n)
+            As[threadIdx.y][threadIdx.x] = A[row * n + a_col];
+        else
+            As[threadIdx.y][threadIdx.x] = 0;
+
+        if (b_row < n && col < n)
+            Bs[threadIdx.y][threadIdx.x] = B[b_row * n + col];
+        else
+            Bs[threadIdx.y][threadIdx.x] = 0;
+
+        __syncthreads();                    
+
+        for (int k = 0; k < TILE_SIZE; k++)
+            sum += As[threadIdx.y][k] * Bs[k][threadIdx.x];
+
+        __syncthreads();                       
+    }
+
+    if (row < n && col < n)
+        O[row * n + col] = sum;
 }
 
 // ===================================================================================

@@ -45,19 +45,42 @@ std::vector<int> transpose_cpu(const std::vector<int>& input, int n) {
     std::vector<int> output{};
     output.resize(input.size());
 
-    //@@ ...
+    for (int i= 0 ; i <  n ; i++){
+        for (int j=0; j < n ; j++){
+            output[i * n + j] = input[j * n + i]; 
+        }
+    }
 
     return output;
 }
 
 //@@ Write the transpose kernel without shared memory
 __global__ void transpose_gpu_naive(int* input, int* output, int n) {
-    // @@ ...
+    
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (row < n && col < n)
+        output[row * n + col] = input [col * n + row];
 }
 
 //@@ Write the transpose kernel with shared memory
 __global__ void transpose_gpu_shmem(int* input, int* output, int n) {
-    // @@ ...
+    __shared__ int tile[TILE_SIZE][TILE_SIZE];
+
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (row < n && col < n)
+        tile[threadIdx.y][threadIdx.x] = input[row * n + col];
+
+    __syncthreads();
+
+    col = blockIdx.y * blockDim.y + threadIdx.x;
+    row = blockIdx.x * blockDim.x + threadIdx.y;
+
+    if (row < n && col < n)
+        output[row * n + col] = tile[threadIdx.x][threadIdx.y]; 
 }
 
 // ===================================================================================
