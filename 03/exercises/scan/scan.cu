@@ -75,8 +75,11 @@ __global__ void scan_gpu(int* elements, int* result, int* blocks, int n) {
     int i1 = start + tid;                       
     int i2 = start + tid + blockDim.x;           
 
-    SMem[tid]              = (i1 < n) ? elements[i1] : 0;
-    SMem[tid + blockDim.x] = (i2 < n) ? elements[i2] : 0;
+    int v1 = (i1 < n) ? elements[i1] : 0;
+    int v2 = (i2 < n) ? elements[i2] : 0;
+
+    SMem[tid]              = v1;
+    SMem[tid + blockDim.x] = v2;
 
     __syncthreads();
 
@@ -171,7 +174,7 @@ int main(int argc, char** argv) {
     // Scan of all the blocks largest values
     // - d_blocks contains the largest/last value of each block
     // - d_scan_blocks will contain the scan of the blocks largest values
-    scan_gpu<<<1, BLOCK_SIZE>>>(d_blocks, d_scan_blocks, NULL, BLOCK_SIZE * 2);
+    scan_gpu<<<1, BLOCK_SIZE>>>(d_blocks, d_scan_blocks, NULL, block_count);
     cudaDeviceSynchronize();
     
     // Fixes local scan values (d_result) using the scan of all the blocks largest values
