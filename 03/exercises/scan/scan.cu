@@ -48,14 +48,73 @@ std::vector<int> scan_cpu(int* elements, int n) {
 
 //@@ Write the INCLUSIVE scan fixup kernel for multi-block grids
 __global__ void scan_fixup_gpu(int* result, int* scan_blocks, int n) {
-  //@@...
+    // il blocco 0 non ha blocchi prima di sé: niente da aggiungere
+    if (blockIdx.x == 0)
+        return;
+
+    int tid   = threadIdx.x;
+    int start = blockIdx.x * 2 * blockDim.x;     // stesso pezzo di scan_gpu
+    int i1 = start + tid;
+    int i2 = start + tid + blockDim.x;
+
+    // somma di tutti i blocchi precedenti (0 … blockIdx.x − 1)
+    int add = scan_blocks[blockIdx.x - 1];
+
+    if (i1 < n) result[i1] += add;
+    if (i2 < n) result[i2] += add;
 }
 
 //@@ Write the INCLUSIVE scan kernel using the up-down sweep algorithm
 //   NOTE: 'blocks' can be NULL! 
 __global__ void scan_gpu(int* elements, int* result, int* blocks, int n) {
-    //@@...
+    __shared__ int SMem[BLOCK_SIZE * 2];
+
+    int tid   = threadIdx.x;
+    int start = blockIdx.x * 2 * blockDim.x;    
+
+    int i1 = start + tid;                       
+    int i2 = start + tid + blockDim.x;           
+
+    SMem[tid]              = (i1 < n) ? elements[i1] : 0;
+    SMem[tid + blockDim.x] = (i2 < n) ? elements[i2] : 0;
+
+    __syncthreads();
+
+    int step = 1;
+    for (int limit = blockDim.x; limit > 0; limit /= 2) {
+        if (tid < limit) {
+            int valueRight = (tid + 1) * (step * 2) - 1;
+            int valueLeft  = valueRight - step;
+            SMem[valueRight] += SMem[valueLeft];
+        }
+        step *= 2;
+        __syncthreads();
+    }
+
+    if (tid == 0) {
+        if (blocks != NULL)                              
+            blocks[blockIdx.x] = SMem[2 * blockDim.x - 1];
+        SMem[2 * blockDim.x - 1] = 0;                    
+    }
+    __syncthreads();
+
+    int limit = 1;
+    for (step = blockDim.x; step > 0; step /= 2) {
+        if (tid < limit) {
+            int valueRight = (tid * 2 + 2) * step - 1;
+            int valueLeft  = valueRight - step;
+            int tmp = SMem[valueLeft];
+            SMem[valueLeft]   = SMem[valueRight];
+            SMem[valueRight] += tmp;
+        }
+        limit *= 2;
+        __syncthreads();
+    }
+
+    if (i1 < n) result[i1] = SMem[tid]              + v1;
+    if (i2 < n) result[i2] = SMem[tid + blockDim.x] + v2;
 }
+
 
 // ===================================================================================
 
