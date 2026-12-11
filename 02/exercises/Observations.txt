@@ -1,0 +1,87 @@
+LAB 02 - SHARED MEMORY - RESULTS
+
+Files: 02/exercises/matrix_transpose_shared/matrix_transpose_shared.cu
+       02/exercises/matrix_mul_shared/matrix_mul_shared.cu
+
+Note: GPU times = kernel only (CUDA events); cudaMemcpy H2D/D2H NOT included.
+      CPU version = sequential, single thread. Data: int.
+      The tables were obtained by changing N at the top of each .cu file (TILE_SIZE = 32).
+
+
+HW CHARACTERISTICS (Google Colab)
+
+GPU   NVIDIA Tesla T4 - Turing, compute capability 7.5 (sm_75)
+      40 SM | max 1024 threads/block | max 1024 threads/SM | warp size 32
+      15.6 GB global memory | 48 KB shared memory/block | 65536 registers/SM
+      L2 cache 4096 KB
+CPU   Intel Xeon @ 2.00 GHz - 2 vCPU (1 physical core, 2 threads/core) - 12 GB RAM
+SW    CUDA 13.0 (nvcc), Linux (Colab)
+
+
+1) Matrix_transpose  (N x N int matrix, tiles/blocks 32x32)
+
+  N       CPU (ms)    NAIVE (ms)  sp. naive   SHMEM (ms)  sp. shmem   shmem/naive
+  16         0.014       0.147      0.09x        0.070      0.20x       2.12x
+  32         0.022       0.158      0.14x        0.067      0.33x       2.36x
+  64         0.055       0.140      0.39x        0.067      0.82x       2.10x
+  128        0.239       0.174      1.37x        0.065      3.70x       2.70x
+  256        0.798       0.149      5.36x        0.073     10.94x       2.04x
+  512        3.771       0.161     23.47x        0.082     45.77x       1.95x
+  1024      27.007       0.294     91.82x        0.213    127.07x       1.38x
+  2048     134.186       0.540    248.33x        0.387    346.36x       1.39x
+  5000     506.515       1.522    332.86x        1.949    259.83x       0.78x
+  8192    2672.295       8.008    333.71x        8.269    323.18x       0.97x
+
+Minimum size with speedup > 1:  N = 128 (naive 1.37x, shared 3.70x); at N = 64 both < 1
+
+
+2) Matrix_mul  (N x N int matrices, tiles/blocks 32x32)
+
+  N       CPU (ms)     NAIVE (ms)  sp. naive   SHMEM (ms)  sp. shmem   shmem/naive
+  16          0.035       0.117      0.30x        0.039      0.89x       2.97x
+  32          0.282       0.127      2.22x        0.032      8.77x       3.94x
+  64          1.674       0.176      9.49x        0.040     42.26x       4.45x
+  128        12.619       0.123    102.99x        0.042    303.33x       2.95x
+  256       166.170       0.269    617.24x        0.105   1583.66x       2.57x
+  512      1055.548       1.031   1023.64x        0.707   1492.64x       1.46x
+  1024    12861.472       6.910   1861.31x        5.378   2391.32x       1.28x
+  2048   163429.297      53.832   3035.92x       42.045   3886.98x       1.28x
+
+Minimum size with speedup > 1:  N = 32 (naive 2.22x, shared 8.77x); at N = 16 both < 1
+
+
+OBSERVATIONS
+
+- Small N: the GPU time is dominated by the fixed cost of the kernel launch
+  (~0.05-0.15 ms) -> speedup < 1.
+- Transpose: the speedup grows with N and saturates around ~330x (naive). There is no
+  computation, only 1 read + 1 write per element: memory-bound (T4 bandwidth).
+- Transpose, shared vs naive: shared is ~1.4-2.7x faster up to N = 2048 (both global
+  accesses coalesced), but equal or slower for N = 5000 / 8192: the tile is read by
+  columns -> 32-way bank conflicts. Possible fix (bonus, not applied):
+  __shared__ int tile[TILE_SIZE][TILE_SIZE + 1].
+- Matmul: n multiplications + n additions per element (O(n^3) work on O(n^2) data)
+  -> the GPU advantage keeps growing with N.
+- Matmul, shared vs naive: shared is always faster (1.28x-4.45x): each element of a tile
+  is read once from global memory and reused by 32 threads. For large N the gain is
+  ~1.28x, because the T4 caches already serve part of the reuse of the naive version.
+- Matmul: GPU time scales ~N^3 (x7.8 from 1024 to 2048); the CPU grows more (x12.7):
+  the CPU reads B by columns (stride n) -> cache misses on large matrices, which
+  inflates the speedup vs the (naive, single-thread) CPU.
+- The naive kernel is launched first and pays the GPU warm-up: its times for small N
+  are inflated, so the shmem/naive ratio there is overestimated.
+
+  Comparison       min N (sp > 1)   max speedup (shared)   shared vs naive
+  Transpose        128              ~346x  (N = 2048)      1.4-2.7x, < 1 for N >= 5000
+  Matmul           32               ~3887x (N = 2048)      1.28-4.45x
+  -> more computation per data read = earlier and larger GPU advantage.
+
+
+NOTES ON THE PROVIDED CODE
+
+- No changes besides the TODO parts (CPU transpose, naive and shared kernels).
+- In both main functions the naive and the shared kernels write the SAME output buffer
+  (d_result / d_O) without clearing it in between: if the shared kernel left some
+  elements unwritten, the check could still print CORRECT using the naive values.
+  The shared results were verified by adding a temporary
+  cudaMemset(<output>, 0, ...) before the shared launch (not in the delivered files).

@@ -1,0 +1,104 @@
+LAB 01 - INTRODUCTION TO CUDA - RESULTS
+
+Files: 01/exercises/1DStencil/1DStencil.cu
+       01/exercises/Matrix_transpose/matrix_transpose.cu
+       01/exercises/Matrix_mul/matrix_mul.cu
+
+Note: GPU times = kernel only (CUDA events); cudaMemcpy H2D/D2H NOT included.
+      CPU version = sequential, single thread. Data: int.
+      The tables were obtained by changing N (and TILE_SIZE) at the top of each .cu file.
+
+
+HW CHARACTERISTICS (Google Colab)
+
+GPU   NVIDIA Tesla T4 - Turing, compute capability 7.5 (sm_75)
+      40 SM | max 1024 threads/block | max 1024 threads/SM | warp size 32
+      15.6 GB global memory | 48 KB shared memory/block | 65536 registers/SM
+      L2 cache 4096 KB
+CPU   Intel Xeon @ 2.00 GHz - 2 vCPU (1 physical core, 2 threads/core) - 12 GB RAM
+SW    CUDA 13.0 (nvcc), Linux (Colab)
+
+
+1) 1DStencil  (vector of N int, RADIUS = 7, 256 threads/block)
+
+  N            CPU (ms)    GPU (ms)    speedup
+  64             0.0         0.1         0.0x
+  256            0.0         0.1         0.1x
+  1024           0.0         0.1         0.4x
+  4096           0.2         0.1         1.6x
+  16384          0.6         0.1         7.3x
+  65536          2.5         0.1        30.2x
+  262144        16.2         0.2        96.2x
+  1048576       42.9         0.2       240.7x
+  16777216     672.6         1.8       367.0x
+  (the program prints times with 1 decimal; the speedup is computed on the exact values)
+
+Minimum size with speedup > 1:  N = 4096 (1.6x); at N = 1024 speedup 0.4x
+
+
+2) Matrix_transpose  (N x N int matrix, blocks 32x32)
+
+  N       CPU (ms)     GPU (ms)    speedup
+  16         0.013       0.160       0.08x
+  32         0.022       0.215       0.10x
+  64         0.056       0.137       0.41x
+  128        0.175       0.145       1.20x
+  256        0.687       0.162       4.25x
+  512        5.313       0.209      25.37x
+  1024      16.449       0.261      63.02x
+  2048     135.320       0.611     221.34x
+  5000     565.700       2.062     274.30x
+  8192    3881.878       7.967     487.25x
+
+Minimum size with speedup > 1:  N = 128 (1.20x); at N = 64 speedup 0.41x
+
+
+3) Matrix_mul naive  (N x N int matrices, blocks TILE x TILE)
+
+a) Varying N (TILE = 32)
+  N       CPU (ms)      GPU (ms)    speedup
+  16          0.060       0.150       0.40x
+  32          0.346       0.133       2.61x
+  64          1.543       0.104      14.82x
+  128        13.629       0.123     111.14x
+  256       103.247       0.266     388.87x
+  512      1177.623       0.978    1204.37x
+  1024    13116.162       6.965    1883.27x
+  2048   186937.328      53.836    3472.32x
+
+Minimum size with speedup > 1:  N = 32 (2.61x); at N = 16 speedup 0.40x
+
+b) Varying TILE (N = 1024)
+  TILE   threads/block   CPU (ms)     GPU (ms)    speedup
+  8           64        12952.947      14.558      889.77x
+  32        1024        13029.024       6.921     1882.62x
+
+
+OBSERVATIONS
+
+- Small N: the GPU time is dominated by the fixed cost of the kernel launch
+  (~0.1-0.2 ms), while the CPU takes a few microseconds -> speedup < 1.
+- The more computation per data read, the earlier the GPU wins and the larger the
+  speedup:
+    Transpose   0 ops per element        min N 128    max ~490x
+    Stencil     15 additions             min N 4096   max ~370x
+    Matmul      n mult. + n additions    min N 32     max ~3470x
+  (stencil N = vector length, transpose/matmul N = matrix side: not directly comparable)
+- Matmul: GPU time scales ~N^3 (x7.7 from 1024 to 2048); the CPU grows more (x14):
+  the CPU reads B by columns (stride n) -> cache misses on large matrices, which
+  inflates the speedup vs the (naive, single-thread) CPU.
+- Matmul with TILE 8 is ~2x slower than TILE 32: a warp (32 threads) covers 4 rows of an
+  8x8 block, so global accesses are less contiguous (less coalescing).
+- Colab is a shared machine: repeated runs can differ noticeably
+  (e.g. stencil N = 2^24 measured between ~367x and ~537x in different runs).
+
+
+CHANGES TO THE PROVIDED CODE (besides the TODO parts)
+
+- 1DStencil/compile.sh: -arch=sm_62 -> -arch=sm_75 (sm_62 is not supported by CUDA 13;
+  the T4 is sm_75).
+- 1DStencil.cu: the original N = 10 is smaller than 2*RADIUS + 1, so no output element
+  is computed and the check passes trivially; N was increased to test the kernel.
+- matrix_mul.cu: the kernel launch called matmul_gpu_naive while the kernel to implement
+  is matmul_gpu -> launch renamed to matmul_gpu (matmul_gpu_naive in utils.cuh has a
+  different signature and does not compile with these arguments).
